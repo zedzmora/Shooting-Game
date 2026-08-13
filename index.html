@@ -1,0 +1,2188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no">
+<title>Tactical Strike</title>
+
+<style>
+*{
+box-sizing:border-box;
+margin:0;
+padding:0;
+user-select:none;
+}
+
+html,body{
+width:100%;
+height:100%;
+overflow:hidden;
+background:#111;
+font-family:Arial,sans-serif;
+}
+
+canvas{
+position:fixed;
+inset:0;
+width:100%;
+height:100%;
+touch-action:none;
+}
+
+#hud{
+position:fixed;
+top:12px;
+left:14px;
+color:white;
+z-index:10;
+font-size:14px;
+line-height:1.5;
+text-shadow:0 2px 4px #000;
+}
+
+#levelText{
+position:fixed;
+top:12px;
+left:50%;
+transform:translateX(-50%);
+color:white;
+text-align:center;
+font-weight:bold;
+z-index:10;
+text-shadow:0 2px 4px #000;
+}
+
+#map{
+position:fixed;
+top:12px;
+right:12px;
+width:190px;
+height:125px;
+background:#111;
+border:2px solid white;
+border-radius:7px;
+z-index:10;
+}
+
+#crosshair{
+position:fixed;
+left:50%;
+top:50%;
+transform:translate(-50%,-50%);
+color:white;
+font-size:28px;
+z-index:8;
+pointer-events:none;
+text-shadow:0 2px 4px #000;
+}
+
+.button{
+position:fixed;
+z-index:20;
+color:white;
+border:2px solid rgba(255,255,255,.5);
+background:rgba(20,20,20,.75);
+touch-action:none;
+}
+
+#joystick{
+left:25px;
+bottom:25px;
+width:140px;
+height:140px;
+border-radius:50%;
+}
+
+#stick{
+position:absolute;
+width:58px;
+height:58px;
+left:39px;
+top:39px;
+border-radius:50%;
+background:rgba(220,220,220,.75);
+}
+
+#fire{
+right:22px;
+bottom:22px;
+width:105px;
+height:105px;
+border-radius:50%;
+background:rgba(150,35,30,.85);
+font-weight:bold;
+}
+
+#reload{
+right:145px;
+bottom:30px;
+width:72px;
+height:72px;
+border-radius:50%;
+}
+
+#aim{
+right:145px;
+bottom:115px;
+width:90px;
+height:48px;
+border-radius:10px;
+font-size:11px;
+}
+
+#sound{
+position:fixed;
+left:50%;
+bottom:15px;
+transform:translateX(-50%);
+z-index:30;
+padding:9px 15px;
+border:1px solid white;
+border-radius:8px;
+background:rgba(0,0,0,.75);
+color:white;
+}
+
+#message{
+position:fixed;
+left:50%;
+top:25%;
+transform:translateX(-50%);
+color:white;
+font-size:28px;
+font-weight:bold;
+z-index:50;
+text-shadow:0 3px 8px #000;
+opacity:0;
+pointer-events:none;
+text-align:center;
+}
+
+#gameOver{
+position:fixed;
+inset:0;
+display:none;
+align-items:center;
+justify-content:center;
+flex-direction:column;
+color:white;
+background:rgba(0,0,0,.9);
+z-index:100;
+text-align:center;
+}
+
+#restart{
+margin-top:20px;
+padding:12px 25px;
+border:0;
+border-radius:8px;
+font-size:16px;
+}
+</style>
+</head>
+
+<body>
+
+<canvas id="game"></canvas>
+<canvas id="map" width="190" height="125"></canvas>
+
+<div id="hud">
+HP: <span id="hp">100</span><br>
+ARMOR: <span id="armor">100</span><br>
+AMMO: <span id="ammo">30</span>/<span id="reserve">90</span><br>
+MONEY: $<span id="money">800</span>
+</div>
+
+<div id="levelText">
+LEVEL <span id="level">1</span><br>
+ENEMIES: <span id="enemyCount">0</span>
+</div>
+
+<div id="crosshair">+</div>
+<div id="message"></div>
+
+<button id="aim" class="button">AUTO AIM</button>
+<button id="reload" class="button">RELOAD</button>
+<button id="fire" class="button">FIRE</button>
+<button id="sound">🔊 SOUND ON</button>
+
+<div id="joystick" class="button">
+<div id="stick"></div>
+</div>
+
+<div id="gameOver">
+<h1 id="gameOverTitle">MISSION FAILED</h1>
+<p id="gameOverMessage">Try again.</p>
+<button id="restart">PLAY AGAIN</button>
+</div>
+
+<script>
+"use strict";
+
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+
+const mapCanvas=document.getElementById("map");
+const mapCtx=mapCanvas.getContext("2d");
+
+let W=innerWidth;
+let H=innerHeight;
+
+function resize(){
+
+W=innerWidth;
+H=innerHeight;
+
+const dpr=Math.min(devicePixelRatio||1,2);
+
+canvas.width=W*dpr;
+canvas.height=H*dpr;
+
+canvas.style.width=W+"px";
+canvas.style.height=H+"px";
+
+ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+
+addEventListener("resize",resize);
+resize();
+
+let audioCtx=null;
+let soundEnabled=false;
+
+function startAudio(){
+
+if(!audioCtx){
+audioCtx=new(window.AudioContext||window.webkitAudioContext)();
+}
+
+if(audioCtx.state==="suspended"){
+audioCtx.resume();
+}
+
+soundEnabled=true;
+}
+
+function tone(freq,duration,type="square",volume=.04){
+
+if(!soundEnabled||!audioCtx)return;
+
+const osc=audioCtx.createOscillator();
+const gain=audioCtx.createGain();
+
+osc.type=type;
+osc.frequency.value=freq;
+
+gain.gain.setValueAtTime(volume,audioCtx.currentTime);
+gain.gain.exponentialRampToValueAtTime(
+.001,
+audioCtx.currentTime+duration
+);
+
+osc.connect(gain);
+gain.connect(audioCtx.destination);
+
+osc.start();
+osc.stop(audioCtx.currentTime+duration);
+}
+
+function gunSound(){
+tone(90,.07,"sawtooth",.08);
+}
+
+function hitSound(){
+tone(180,.08,"square",.04);
+}
+
+function killSound(){
+
+tone(250,.1);
+
+setTimeout(()=>{
+tone(500,.12);
+},80);
+}
+
+function reloadSound(){
+
+tone(400,.08);
+
+setTimeout(()=>{
+tone(600,.08);
+},120);
+}
+
+function enemyShootSound(){
+tone(120,.08,"sawtooth",.035);
+}
+
+function damageSound(){
+tone(70,.12,"sawtooth",.06);
+}
+
+function levelSound(){
+
+tone(500,.12,"sine",.05);
+
+setTimeout(()=>{
+tone(700,.12,"sine",.05);
+},130);
+
+setTimeout(()=>{
+tone(900,.18,"sine",.05);
+},260);
+}
+
+document.getElementById("sound").addEventListener(
+"pointerdown",
+startAudio
+);
+
+const WORLD_W=2400;
+const WORLD_H=1500;
+
+let level=1;
+let gameRunning=true;
+let levelTransition=false;
+
+let hp=100;
+let armor=100;
+let ammo=30;
+let reserve=90;
+let money=800;
+
+let walls=[];
+let enemies=[];
+let bullets=[];
+let enemyBullets=[];
+
+let cameraX=0;
+let cameraY=0;
+
+let fireCooldown=0;
+let reloadTimer=0;
+
+let autoAim=true;
+let currentTarget=null;
+
+const player={
+x:1200,
+y:1250,
+radius:18,
+speed:250,
+angle:-Math.PI/2,
+walkTime:0
+};
+
+function addWall(x,y,w,h){
+walls.push({x,y,w,h});
+}
+
+function createMap(){
+
+walls=[];
+
+addWall(0,0,WORLD_W,35);
+addWall(0,WORLD_H-35,WORLD_W,35);
+addWall(0,0,35,WORLD_H);
+addWall(WORLD_W-35,0,35,WORLD_H);
+
+addWall(300,180,170,150);
+addWall(300,600,600,110);
+addWall(1450,600,600,110);
+addWall(850,250,130,280);
+addWall(1150,300,300,90);
+addWall(1700,200,200,180);
+addWall(1950,850,250,110);
+addWall(900,1000,150,280);
+addWall(1350,1050,300,100);
+addWall(500,1000,220,100);
+
+if(level>=2){
+
+addWall(650,380,170,90);
+addWall(1050,500,120,180);
+addWall(1750,720,150,200);
+}
+
+/*
+LEVEL 3 HAS NO EXTRA WALLS.
+This prevents the player from getting trapped.
+*/
+
+if(level>=4){
+
+addWall(500,430,100,180);
+addWall(1300,780,280,100);
+addWall(2050,1050,150,180);
+}
+
+if(level>=5){
+
+addWall(750,150,300,80);
+addWall(1100,700,180,180);
+addWall(1600,1150,350,80);
+}
+}
+
+function circleRectCollision(x,y,r,rect){
+
+const cx=Math.max(
+rect.x,
+Math.min(x,rect.x+rect.w)
+);
+
+const cy=Math.max(
+rect.y,
+Math.min(y,rect.y+rect.h)
+);
+
+const dx=x-cx;
+const dy=y-cy;
+
+return dx*dx+dy*dy<r*r;
+}
+
+function canMove(x,y,r){
+
+if(
+x<55||
+y<55||
+x>WORLD_W-55||
+y>WORLD_H-55
+){
+return false;
+}
+
+for(const wall of walls){
+
+if(circleRectCollision(x,y,r,wall)){
+return false;
+}
+}
+
+return true;
+}
+
+function updateCamera(){
+
+cameraX=Math.max(
+0,
+Math.min(
+WORLD_W-W,
+player.x-W/2
+)
+);
+
+cameraY=Math.max(
+0,
+Math.min(
+WORLD_H-H,
+player.y-H/2
+)
+);
+}
+
+const joystick=document.getElementById("joystick");
+const stick=document.getElementById("stick");
+
+let joystickActive=false;
+let joystickPointer=null;
+
+let joyX=0;
+let joyY=0;
+
+function resetJoystick(){
+
+joystickActive=false;
+joystickPointer=null;
+
+joyX=0;
+joyY=0;
+
+stick.style.left="39px";
+stick.style.top="39px";
+}
+
+function moveJoystick(x,y){
+
+const rect=joystick.getBoundingClientRect();
+
+let dx=x-(rect.left+rect.width/2);
+let dy=y-(rect.top+rect.height/2);
+
+const max=45;
+const distance=Math.hypot(dx,dy);
+
+if(distance>max){
+
+dx=dx/distance*max;
+dy=dy/distance*max;
+}
+
+joyX=dx/max;
+joyY=dy/max;
+
+stick.style.left=(39+dx)+"px";
+stick.style.top=(39+dy)+"px";
+}
+
+joystick.addEventListener("pointerdown",e=>{
+
+e.preventDefault();
+
+startAudio();
+
+joystickActive=true;
+joystickPointer=e.pointerId;
+
+joystick.setPointerCapture(e.pointerId);
+
+moveJoystick(e.clientX,e.clientY);
+});
+
+joystick.addEventListener("pointermove",e=>{
+
+if(
+!joystickActive||
+e.pointerId!==joystickPointer
+)return;
+
+moveJoystick(e.clientX,e.clientY);
+});
+
+joystick.addEventListener("pointerup",e=>{
+
+if(e.pointerId===joystickPointer){
+resetJoystick();
+}
+});
+
+joystick.addEventListener(
+"pointercancel",
+resetJoystick
+);
+
+const keys={
+w:false,
+a:false,
+s:false,
+d:false
+};
+
+addEventListener("keydown",e=>{
+
+startAudio();
+
+const key=e.key.toLowerCase();
+
+if(key==="w")keys.w=true;
+if(key==="a")keys.a=true;
+if(key==="s")keys.s=true;
+if(key==="d")keys.d=true;
+
+if(key==="r")reload();
+
+if(e.code==="Space"){
+shoot();
+}
+});
+
+addEventListener("keyup",e=>{
+
+const key=e.key.toLowerCase();
+
+if(key==="w")keys.w=false;
+if(key==="a")keys.a=false;
+if(key==="s")keys.s=false;
+if(key==="d")keys.d=false;
+});
+
+function updatePlayer(dt){
+
+let x=0;
+let y=0;
+
+if(joystickActive){
+
+x=joyX;
+y=joyY;
+
+}else{
+
+if(keys.a)x--;
+if(keys.d)x++;
+if(keys.w)y--;
+if(keys.s)y++;
+}
+
+const length=Math.hypot(x,y);
+
+if(length>.05){
+
+if(length>1){
+
+x/=length;
+y/=length;
+}
+
+const mx=x*player.speed*dt;
+const my=y*player.speed*dt;
+
+if(canMove(
+player.x+mx,
+player.y,
+player.radius
+)){
+player.x+=mx;
+}
+
+if(canMove(
+player.x,
+player.y+my,
+player.radius
+)){
+player.y+=my;
+}
+
+player.walkTime+=dt*10;
+}
+}
+
+function lineClear(x1,y1,x2,y2){
+
+const dx=x2-x1;
+const dy=y2-y1;
+
+const distance=Math.hypot(dx,dy);
+
+const steps=Math.ceil(distance/12);
+
+for(let i=1;i<steps;i++){
+
+const x=x1+dx*i/steps;
+const y=y1+dy*i/steps;
+
+for(const wall of walls){
+
+if(
+x>=wall.x&&
+x<=wall.x+wall.w&&
+y>=wall.y&&
+y<=wall.y+wall.h
+){
+return false;
+}
+}
+}
+
+return true;
+}
+
+const spawnPoints=[
+{x:120,y:120},
+{x:2280,y:120},
+{x:120,y:1380},
+{x:2280,y:1380},
+{x:600,y:220},
+{x:1800,y:220},
+{x:600,y:1280},
+{x:1800,y:1280},
+{x:1200,y:120},
+{x:1200,y:1380},
+{x:300,y:450},
+{x:2100,y:450},
+{x:300,y:1150},
+{x:2100,y:1150}
+];
+
+function validEnemySpawn(x,y){
+
+if(!canMove(x,y,20)){
+return false;
+}
+
+if(
+Math.hypot(
+x-player.x,
+y-player.y
+)<500
+){
+return false;
+}
+
+for(const enemy of enemies){
+
+if(
+Math.hypot(
+x-enemy.x,
+y-enemy.y
+)<70
+){
+return false;
+}
+}
+
+return true;
+}
+
+function getSafeSpawn(){
+
+const shuffled=[
+...spawnPoints
+].sort(()=>Math.random()-.5);
+
+for(const spot of shuffled){
+
+if(
+validEnemySpawn(
+spot.x,
+spot.y
+)
+){
+return {
+x:spot.x,
+y:spot.y
+};
+}
+}
+
+for(let i=0;i<200;i++){
+
+const x=80+
+Math.random()*(WORLD_W-160);
+
+const y=80+
+Math.random()*(WORLD_H-160);
+
+if(validEnemySpawn(x,y)){
+
+return {
+x,
+y
+};
+}
+}
+
+return {
+x:100,
+y:100
+};
+}
+
+function spawnEnemies(){
+
+enemies=[];
+
+const count=Math.min(
+3+level*2,
+14
+);
+
+for(let i=0;i<count;i++){
+
+const position=getSafeSpawn();
+
+const maxHp=70+level*20;
+
+enemies.push({
+
+x:position.x,
+y:position.y,
+
+radius:18,
+
+hp:maxHp,
+maxHp:maxHp,
+
+speed:45+level*5,
+
+angle:0,
+
+shootTimer:
+1+Math.random()*2,
+
+walk:Math.random()*10,
+
+hit:0,
+
+stuckTime:0
+});
+}
+}
+
+function findTarget(){
+
+let best=null;
+let bestDistance=Infinity;
+
+for(const enemy of enemies){
+
+if(enemy.hp<=0)continue;
+
+const dx=enemy.x-player.x;
+const dy=enemy.y-player.y;
+
+const distance=Math.hypot(dx,dy);
+
+if(distance>900)continue;
+
+if(
+!lineClear(
+player.x,
+player.y,
+enemy.x,
+enemy.y
+)
+){
+continue;
+}
+
+if(distance<bestDistance){
+
+bestDistance=distance;
+best=enemy;
+}
+}
+
+return best;
+}
+
+function updateAim(){
+
+if(!autoAim){
+
+currentTarget=null;
+return;
+}
+
+currentTarget=findTarget();
+
+if(currentTarget){
+
+player.angle=Math.atan2(
+currentTarget.y-player.y,
+currentTarget.x-player.x
+);
+}
+}
+
+function shoot(){
+
+if(!gameRunning)return;
+
+startAudio();
+
+if(
+reloadTimer>0||
+fireCooldown>0
+){
+return;
+}
+
+if(ammo<=0){
+
+reload();
+return;
+}
+
+if(autoAim){
+
+const target=findTarget();
+
+if(target){
+
+player.angle=Math.atan2(
+target.y-player.y,
+target.x-player.x
+);
+}
+}
+
+ammo--;
+
+fireCooldown=.16;
+
+bullets.push({
+
+x:
+player.x+
+Math.cos(player.angle)*35,
+
+y:
+player.y+
+Math.sin(player.angle)*35,
+
+vx:
+Math.cos(player.angle)*1000,
+
+vy:
+Math.sin(player.angle)*1000,
+
+life:1.2,
+
+damage:40
+});
+
+gunSound();
+
+updateHUD();
+}
+
+function reload(){
+
+if(
+!gameRunning||
+reloadTimer>0||
+ammo>=30||
+reserve<=0
+){
+return;
+}
+
+startAudio();
+
+reloadTimer=1.1;
+
+reloadSound();
+}
+
+function updateReload(dt){
+
+if(reloadTimer<=0)return;
+
+reloadTimer-=dt;
+
+if(reloadTimer<=0){
+
+const amount=Math.min(
+30-ammo,
+reserve
+);
+
+ammo+=amount;
+reserve-=amount;
+
+updateHUD();
+}
+}
+
+function updateEnemies(dt){
+
+for(const enemy of enemies){
+
+enemy.hit=Math.max(
+0,
+enemy.hit-dt
+);
+
+enemy.shootTimer-=dt;
+
+const dx=player.x-enemy.x;
+const dy=player.y-enemy.y;
+
+const distance=Math.hypot(dx,dy);
+
+enemy.angle=Math.atan2(dy,dx);
+
+const oldX=enemy.x;
+const oldY=enemy.y;
+
+if(distance>250){
+
+const baseAngle=Math.atan2(dy,dx);
+
+const directions=[
+baseAngle,
+baseAngle+.35,
+baseAngle-.35,
+baseAngle+.7,
+baseAngle-.7,
+baseAngle+Math.PI/2,
+baseAngle-Math.PI/2,
+baseAngle+Math.PI
+];
+
+let moved=false;
+
+for(const angle of directions){
+
+const step=enemy.speed*dt;
+
+const nx=
+enemy.x+
+Math.cos(angle)*step;
+
+const ny=
+enemy.y+
+Math.sin(angle)*step;
+
+if(
+canMove(
+nx,
+ny,
+enemy.radius
+)
+){
+
+enemy.x=nx;
+enemy.y=ny;
+
+moved=true;
+break;
+}
+
+if(
+canMove(
+nx,
+enemy.y,
+enemy.radius
+)
+){
+
+enemy.x=nx;
+
+moved=true;
+break;
+}
+
+if(
+canMove(
+enemy.x,
+ny,
+enemy.radius
+)
+){
+
+enemy.y=ny;
+
+moved=true;
+break;
+}
+}
+
+if(moved){
+
+enemy.stuckTime=0;
+enemy.walk+=dt*8;
+
+}else{
+
+enemy.stuckTime+=dt;
+}
+}
+
+const movement=Math.hypot(
+enemy.x-oldX,
+enemy.y-oldY
+);
+
+if(movement>.5){
+enemy.stuckTime=0;
+}
+
+/*
+Safety recovery.
+This prevents an enemy from permanently
+blocking level completion.
+*/
+
+if(enemy.stuckTime>2){
+
+const safe=getSafeSpawn();
+
+enemy.x=safe.x;
+enemy.y=safe.y;
+
+enemy.stuckTime=0;
+}
+
+if(
+distance<800&&
+enemy.shootTimer<=0&&
+lineClear(
+enemy.x,
+enemy.y,
+player.x,
+player.y
+)
+){
+
+enemyShoot(enemy);
+
+enemy.shootTimer=
+1+Math.random()*1.5;
+}
+}
+}
+
+function enemyShoot(enemy){
+
+const angle=
+enemy.angle+
+(Math.random()-.5)*.12;
+
+enemyBullets.push({
+
+x:
+enemy.x+
+Math.cos(angle)*30,
+
+y:
+enemy.y+
+Math.sin(angle)*30,
+
+vx:
+Math.cos(angle)*500,
+
+vy:
+Math.sin(angle)*500,
+
+life:2,
+
+damage:8+level*2
+});
+
+enemyShootSound();
+}
+
+function updateBullets(dt){
+
+for(
+let i=bullets.length-1;
+i>=0;
+i--
+){
+
+const bullet=bullets[i];
+
+bullet.x+=bullet.vx*dt;
+bullet.y+=bullet.vy*dt;
+
+bullet.life-=dt;
+
+let remove=false;
+
+for(const wall of walls){
+
+if(
+bullet.x>=wall.x&&
+bullet.x<=wall.x+wall.w&&
+bullet.y>=wall.y&&
+bullet.y<=wall.y+wall.h
+){
+
+remove=true;
+break;
+}
+}
+
+if(!remove){
+
+for(
+let j=enemies.length-1;
+j>=0;
+j--
+){
+
+const enemy=enemies[j];
+
+if(
+Math.hypot(
+bullet.x-enemy.x,
+bullet.y-enemy.y
+)
+<
+enemy.radius+6
+){
+
+enemy.hp-=bullet.damage;
+enemy.hit=.12;
+
+hitSound();
+
+remove=true;
+
+if(enemy.hp<=0){
+
+enemies.splice(j,1);
+
+money+=300;
+
+killSound();
+}
+
+break;
+}
+}
+}
+
+if(
+bullet.life<=0||
+bullet.x<0||
+bullet.y<0||
+bullet.x>WORLD_W||
+bullet.y>WORLD_H
+){
+
+remove=true;
+}
+
+if(remove){
+
+bullets.splice(i,1);
+}
+}
+}
+
+function updateEnemyBullets(dt){
+
+for(
+let i=enemyBullets.length-1;
+i>=0;
+i--
+){
+
+const bullet=enemyBullets[i];
+
+bullet.x+=bullet.vx*dt;
+bullet.y+=bullet.vy*dt;
+
+bullet.life-=dt;
+
+let remove=false;
+
+for(const wall of walls){
+
+if(
+bullet.x>=wall.x&&
+bullet.x<=wall.x+wall.w&&
+bullet.y>=wall.y&&
+bullet.y<=wall.y+wall.h
+){
+
+remove=true;
+break;
+}
+}
+
+if(
+!remove&&
+Math.hypot(
+bullet.x-player.x,
+bullet.y-player.y
+)
+<
+player.radius+5
+){
+
+damagePlayer(
+bullet.damage
+);
+
+remove=true;
+}
+
+if(bullet.life<=0){
+remove=true;
+}
+
+if(remove){
+
+enemyBullets.splice(i,1);
+}
+}
+}
+
+function damagePlayer(amount){
+
+const armorDamage=
+Math.min(
+armor,
+amount*.6
+);
+
+armor-=armorDamage;
+
+hp-=amount-armorDamage;
+
+hp=Math.max(0,hp);
+armor=Math.max(0,armor);
+
+damageSound();
+
+updateHUD();
+
+if(hp<=0){
+endGame();
+}
+}
+
+function drawFloor(){
+
+ctx.fillStyle="#29332f";
+
+ctx.fillRect(
+0,
+0,
+W,
+H
+);
+
+const grid=50;
+
+ctx.strokeStyle=
+"rgba(255,255,255,.035)";
+
+ctx.lineWidth=1;
+
+const startX=(-cameraX)%grid;
+const startY=(-cameraY)%grid;
+
+for(
+let x=startX;
+x<W;
+x+=grid
+){
+
+ctx.beginPath();
+
+ctx.moveTo(x,0);
+ctx.lineTo(x,H);
+
+ctx.stroke();
+}
+
+for(
+let y=startY;
+y<H;
+y+=grid
+){
+
+ctx.beginPath();
+
+ctx.moveTo(0,y);
+ctx.lineTo(W,y);
+
+ctx.stroke();
+}
+}
+
+function drawWalls(){
+
+for(const wall of walls){
+
+const x=wall.x-cameraX;
+const y=wall.y-cameraY;
+
+ctx.fillStyle=
+"rgba(0,0,0,.35)";
+
+ctx.fillRect(
+x+8,
+y+9,
+wall.w,
+wall.h
+);
+
+ctx.fillStyle="#555c59";
+
+ctx.fillRect(
+x,
+y,
+wall.w,
+wall.h
+);
+
+ctx.fillStyle="#777f7b";
+
+ctx.fillRect(
+x,
+y,
+wall.w,
+6
+);
+
+ctx.strokeStyle="#202725";
+
+ctx.lineWidth=4;
+
+ctx.strokeRect(
+x,
+y,
+wall.w,
+wall.h
+);
+}
+}
+
+function drawPlayer(){
+
+const x=player.x-cameraX;
+const y=player.y-cameraY;
+
+ctx.save();
+
+ctx.translate(x,y);
+
+const step=
+Math.sin(player.walkTime)*3;
+
+ctx.fillStyle=
+"rgba(0,0,0,.35)";
+
+ctx.beginPath();
+
+ctx.ellipse(
+0,
+25,
+25,
+9,
+0,
+0,
+Math.PI*2
+);
+
+ctx.fill();
+
+ctx.fillStyle="#111719";
+
+ctx.fillRect(
+-12,
+7+step,
+9,
+29
+);
+
+ctx.fillRect(
+3,
+7-step,
+9,
+29
+);
+
+ctx.fillStyle="#34474a";
+
+ctx.beginPath();
+
+ctx.roundRect(
+-15,
+-15,
+30,
+32,
+7
+);
+
+ctx.fill();
+
+ctx.fillStyle="#b97f62";
+
+ctx.beginPath();
+
+ctx.arc(
+0,
+-28,
+13,
+0,
+Math.PI*2
+);
+
+ctx.fill();
+
+ctx.fillStyle="#303d40";
+
+ctx.beginPath();
+
+ctx.arc(
+0,
+-30,
+14,
+Math.PI,
+Math.PI*2
+);
+
+ctx.fill();
+
+ctx.save();
+
+ctx.rotate(
+player.angle+Math.PI/2
+);
+
+ctx.fillStyle="#b97f62";
+
+ctx.fillRect(
+-20,
+-5,
+25,
+8
+);
+
+ctx.fillRect(
+-3,
+5,
+25,
+8
+);
+
+ctx.fillStyle="#111617";
+
+ctx.fillRect(
+-3,
+-7,
+8,
+52
+);
+
+ctx.fillStyle="#303839";
+
+ctx.fillRect(
+-8,
+0,
+18,
+27
+);
+
+ctx.fillStyle="#080a0b";
+
+ctx.fillRect(
+-1,
+-23,
+7,
+18
+);
+
+ctx.restore();
+
+ctx.restore();
+}
+
+function drawEnemy(enemy){
+
+const x=enemy.x-cameraX;
+const y=enemy.y-cameraY;
+
+ctx.save();
+
+ctx.translate(x,y);
+
+const step=
+Math.sin(enemy.walk)*3;
+
+ctx.fillStyle=
+"rgba(0,0,0,.35)";
+
+ctx.beginPath();
+
+ctx.ellipse(
+0,
+25,
+25,
+9,
+0,
+0,
+Math.PI*2
+);
+
+ctx.fill();
+
+ctx.fillStyle=
+enemy.hit>0?
+"#e0b6a1":
+"#704c42";
+
+ctx.fillRect(
+-12,
+7+step,
+9,
+29
+);
+
+ctx.fillRect(
+3,
+7-step,
+9,
+29
+);
+
+ctx.fillStyle="#704c42";
+
+ctx.beginPath();
+
+ctx.roundRect(
+-15,
+-15,
+30,
+32,
+7
+);
+
+ctx.fill();
+
+ctx.fillStyle="#bd8267";
+
+ctx.beginPath();
+
+ctx.arc(
+0,
+-28,
+13,
+0,
+Math.PI*2
+);
+
+ctx.fill();
+
+ctx.fillStyle="#333b3d";
+
+ctx.beginPath();
+
+ctx.arc(
+0,
+-30,
+14,
+Math.PI,
+Math.PI*2
+);
+
+ctx.fill();
+
+ctx.save();
+
+ctx.rotate(
+enemy.angle+Math.PI/2
+);
+
+ctx.fillStyle="#101415";
+
+ctx.fillRect(
+-3,
+-7,
+8,
+52
+);
+
+ctx.fillStyle="#303638";
+
+ctx.fillRect(
+-8,
+0,
+18,
+27
+);
+
+ctx.restore();
+
+ctx.restore();
+
+ctx.fillStyle="#111";
+
+ctx.fillRect(
+x-25,
+y-50,
+50,
+5
+);
+
+ctx.fillStyle="#e24d45";
+
+ctx.fillRect(
+x-25,
+y-50,
+50*
+Math.max(
+0,
+enemy.hp/enemy.maxHp
+),
+5
+);
+}
+
+function drawBullets(){
+
+for(const bullet of bullets){
+
+const x=bullet.x-cameraX;
+const y=bullet.y-cameraY;
+
+ctx.strokeStyle="#ffe38a";
+
+ctx.lineWidth=3;
+
+ctx.beginPath();
+
+ctx.moveTo(x,y);
+
+ctx.lineTo(
+x-bullet.vx*.012,
+y-bullet.vy*.012
+);
+
+ctx.stroke();
+}
+
+for(const bullet of enemyBullets){
+
+const x=bullet.x-cameraX;
+const y=bullet.y-cameraY;
+
+ctx.strokeStyle="#ff6660";
+
+ctx.lineWidth=3;
+
+ctx.beginPath();
+
+ctx.moveTo(x,y);
+
+ctx.lineTo(
+x-bullet.vx*.012,
+y-bullet.vy*.012
+);
+
+ctx.stroke();
+}
+}
+
+function drawMap(){
+
+const mw=190;
+const mh=125;
+
+mapCtx.clearRect(
+0,
+0,
+mw,
+mh
+);
+
+mapCtx.fillStyle="#101614";
+
+mapCtx.fillRect(
+0,
+0,
+mw,
+mh
+);
+
+const sx=mw/WORLD_W;
+const sy=mh/WORLD_H;
+
+for(const wall of walls){
+
+mapCtx.fillStyle="#666d69";
+
+mapCtx.fillRect(
+wall.x*sx,
+wall.y*sy,
+wall.w*sx,
+wall.h*sy
+);
+}
+
+for(const enemy of enemies){
+
+mapCtx.fillStyle="#ff4242";
+
+mapCtx.beginPath();
+
+mapCtx.arc(
+enemy.x*sx,
+enemy.y*sy,
+4,
+0,
+Math.PI*2
+);
+
+mapCtx.fill();
+}
+
+const px=player.x*sx;
+const py=player.y*sy;
+
+mapCtx.fillStyle="#35a8ff";
+
+mapCtx.beginPath();
+
+mapCtx.moveTo(
+px+Math.cos(player.angle)*11,
+py+Math.sin(player.angle)*11
+);
+
+mapCtx.lineTo(
+px+Math.cos(player.angle+2.5)*7,
+py+Math.sin(player.angle+2.5)*7
+);
+
+mapCtx.lineTo(
+px+Math.cos(player.angle-2.5)*7,
+py+Math.sin(player.angle-2.5)*7
+);
+
+mapCtx.closePath();
+
+mapCtx.fill();
+
+mapCtx.strokeStyle="#fff";
+
+mapCtx.strokeRect(
+1,
+1,
+mw-2,
+mh-2
+);
+}
+
+function updateHUD(){
+
+document.getElementById("hp").textContent=
+Math.round(hp);
+
+document.getElementById("armor").textContent=
+Math.round(armor);
+
+document.getElementById("ammo").textContent=
+ammo;
+
+document.getElementById("reserve").textContent=
+reserve;
+
+document.getElementById("money").textContent=
+money;
+
+document.getElementById("level").textContent=
+level;
+
+document.getElementById("enemyCount").textContent=
+enemies.length;
+}
+
+let messageTimer=0;
+
+function showMessage(text){
+
+const element=
+document.getElementById("message");
+
+element.textContent=text;
+
+element.style.opacity="1";
+
+messageTimer=2;
+}
+
+function updateMessage(dt){
+
+if(messageTimer<=0)return;
+
+messageTimer-=dt;
+
+if(messageTimer<=0){
+
+document.getElementById(
+"message"
+).style.opacity="0";
+}
+}
+
+function checkLevelComplete(){
+
+if(
+!gameRunning||
+levelTransition
+){
+return;
+}
+
+enemies=enemies.filter(enemy=>
+Number.isFinite(enemy.x)&&
+Number.isFinite(enemy.y)&&
+Number.isFinite(enemy.hp)&&
+enemy.hp>0
+);
+
+if(enemies.length===0){
+
+levelTransition=true;
+
+if(level>=5){
+
+showGameOver(
+"MISSION COMPLETE",
+"You cleared all 5 levels!"
+);
+
+return;
+}
+
+showMessage(
+"LEVEL "+level+" CLEARED!"
+);
+
+setTimeout(()=>{
+
+if(!gameRunning)return;
+
+level++;
+
+startLevel();
+
+},1000);
+}
+}
+
+function showGameOver(
+title,
+message
+){
+
+gameRunning=false;
+
+document.getElementById(
+"gameOverTitle"
+).textContent=title;
+
+document.getElementById(
+"gameOverMessage"
+).textContent=message;
+
+document.getElementById(
+"gameOver"
+).style.display="flex";
+}
+
+function endGame(){
+
+showGameOver(
+"MISSION FAILED",
+"Your character was eliminated."
+);
+}
+
+document.getElementById(
+"restart"
+).onclick=()=>{
+
+document.getElementById(
+"gameOver"
+).style.display="none";
+
+level=1;
+
+money=800;
+
+levelTransition=false;
+
+gameRunning=true;
+
+startLevel();
+};
+
+document.getElementById(
+"fire"
+).addEventListener(
+"pointerdown",
+e=>{
+
+e.preventDefault();
+
+startAudio();
+
+shoot();
+}
+);
+
+document.getElementById(
+"reload"
+).addEventListener(
+"pointerdown",
+e=>{
+
+e.preventDefault();
+
+startAudio();
+
+reload();
+}
+);
+
+document.getElementById(
+"aim"
+).addEventListener(
+"pointerdown",
+e=>{
+
+e.preventDefault();
+
+startAudio();
+
+autoAim=!autoAim;
+
+e.currentTarget.textContent=
+autoAim?
+"AUTO AIM":
+"MANUAL AIM";
+
+if(!autoAim){
+currentTarget=null;
+}
+}
+);
+
+let lookPointer=null;
+let lastLookX=0;
+
+canvas.addEventListener(
+"pointerdown",
+e=>{
+
+if(e.clientX<W*.45)return;
+
+startAudio();
+
+lookPointer=e.pointerId;
+
+lastLookX=e.clientX;
+
+canvas.setPointerCapture(
+e.pointerId
+);
+}
+);
+
+canvas.addEventListener(
+"pointermove",
+e=>{
+
+if(e.pointerId!==lookPointer)return;
+
+const dx=
+e.clientX-lastLookX;
+
+if(!autoAim){
+
+player.angle+=dx*.004;
+}
+
+lastLookX=e.clientX;
+}
+);
+
+canvas.addEventListener(
+"pointerup",
+e=>{
+
+if(e.pointerId===lookPointer){
+
+lookPointer=null;
+}
+}
+);
+
+canvas.addEventListener(
+"pointercancel",
+()=>{
+lookPointer=null;
+}
+);
+
+function startLevel(){
+
+levelTransition=false;
+
+player.x=1200;
+player.y=1250;
+player.angle=-Math.PI/2;
+
+hp=100;
+armor=100;
+
+ammo=30;
+reserve=90;
+
+bullets=[];
+enemyBullets=[];
+
+reloadTimer=0;
+fireCooldown=0;
+
+createMap();
+spawnEnemies();
+
+updateCamera();
+updateHUD();
+
+showMessage(
+"LEVEL "+level
+);
+
+levelSound();
+}
+
+let lastTime=performance.now();
+
+function update(dt){
+
+if(!gameRunning)return;
+
+if(fireCooldown>0){
+fireCooldown-=dt;
+}
+
+updatePlayer(dt);
+updateCamera();
+updateReload(dt);
+updateAim();
+updateEnemies(dt);
+updateBullets(dt);
+updateEnemyBullets(dt);
+updateMessage(dt);
+
+checkLevelComplete();
+
+updateHUD();
+}
+
+function draw(){
+
+ctx.clearRect(
+0,
+0,
+W,
+H
+);
+
+drawFloor();
+drawWalls();
+
+for(const enemy of enemies){
+drawEnemy(enemy);
+}
+
+drawBullets();
+drawPlayer();
+drawMap();
+}
+
+function loop(time){
+
+const dt=Math.min(
+.05,
+(time-lastTime)/1000
+);
+
+lastTime=time;
+
+update(dt);
+draw();
+
+requestAnimationFrame(loop);
+}
+
+startLevel();
+
+requestAnimationFrame(loop);
+
+</script>
+
+</body>
+</html>
